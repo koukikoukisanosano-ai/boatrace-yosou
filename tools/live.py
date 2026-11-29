@@ -189,6 +189,7 @@ class Live:
         self.store.setdefault("odds", {})
         self.store.setdefault("picks", {})
         self.final_tried = {}
+        self.early_tried = {}
         self.tried = {}
         self.odds_tried = {}
 
@@ -338,6 +339,31 @@ class Live:
         except Exception as e:  # noqa: BLE001
             log("2連単オッズの読み取り失敗", e)
             return x, None
+
+    EARLY = (("5", 4.4, 5.6), ("3", 2.6, 3.4))   # 記録のみ: 締切5分前・3分前の2連複・2連単オッズ（何分前に判定するのが一番いいかを比べる用）
+
+    def early_targets(self, now: datetime) -> list[tuple]:
+        out = []
+        early = self.store.setdefault("early", {})
+        for x in self.schedule:
+            key = f"{x['jcd']}-{x['rno']}"
+            mins = (x["deadline"] - now).total_seconds() / 60
+            for tag, lo, hi in self.EARLY:
+                if lo <= mins <= hi and f"q{tag}" not in early.get(key, {}) and time.time() - self.early_tried.get(key + tag, 0) > 20:
+                    out.append((x, tag))
+        return out
+
+    def capture_early(self, xs: list[tuple]):
+        for x, tag in xs:
+            self.early_tried[f"{x['jcd']}-{x['rno']}{tag}"] = time.time()
+        res = list(self.pool.map(lambda a: (a[1],) + self.fetch_exacta(a[0]), xs))
+        for tag, x, od in res:
+            if not od or not od.get("q") or sum(v is not None for v in od["q"]) < 8:
+                continue
+            key = f"{x['jcd']}-{x['rno']}"
+            rec = self.store.setdefault("early", {}).setdefault(key, {})
+            rec[f"q{tag}"], rec[f"e{tag}"], rec[f"at{tag}"] = od["q"], od.get("e"), datetime.now(JST).isoformat(timespec="seconds")
+            self.dirty = True
 
     def capture_final(self, xs: list[dict]):
         for x in xs:
@@ -601,7 +627,7 @@ class Live:
             saved = json.loads(p.read_text())
         except Exception:  # noqa: BLE001
             return
-        for sec in ("races", "odds", "picks", "deadlines"):
+        for sec in ("races", "odds", "picks", "deadlines", "early"):
             mine = self.store.setdefault(sec, {})
             for k, v in (saved.get(sec) or {}).items():
                 if k not in mine:
@@ -839,6 +865,9 @@ class Live:
             if nk:
                 self.notify(nk)
                 self.publish()
+            et = self.early_targets(datetime.now(JST))       # 記録のみ（判定の後に回す）
+            if et:
+                self.capture_early(et[:4])
             self.capture_many(self.targets(now)[:3 if busy else 12])
             if not busy:
                 self.capture_laps(datetime.now(JST))
