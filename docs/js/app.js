@@ -841,6 +841,8 @@ const SPLIT = () => state.site === 'split';   // 2連複の割れ狙い（通知
 const DKEY = '2連複 予想と人気が割れた時';
 const D1KEY = '2連複 割れ狙い（1号艇を含む）';
 const D0KEY = '2連複 割れ狙い（1号艇を含まない）';
+const DVHKEY = '2連複 割れ狙い（過去に強かった12場）';
+const DVLKEY = '2連複 割れ狙い（過去に弱かった12場）';
 const D_SIM_FROM = '2026-11-20';
 // 単勝（記録のみ）: 売上がとても少ない（1レース数万円）ので、1点200円・売上4万円と仮定して自分の賭け金でオッズが下がる分を差し引く
 const WKEY = '単勝（記録のみ）';
@@ -916,9 +918,9 @@ function simulateBets(start, key, from, liveFrom) {
 }
 function renderSim(key = REC_KEY, title = '損益', from = SIM_FROM, liveFrom = '', note = '', showRaw = false) {
   const start = state.bank;
-  const perBet = [DKEY, D1KEY, D0KEY].includes(key) && state.simMode === 'bet';
+  const perBet = [DKEY, D1KEY, D0KEY, DVHKEY, DVLKEY].includes(key) && state.simMode === 'bet';
   const S = perBet ? simulateBets(start, key, from, liveFrom) : simulate(start, key, from, liveFrom);
-  const sw = [DKEY, D1KEY, D0KEY].includes(key) ? `<div class="simsw" role="group" aria-label="グラフの単位"><button type="button" data-simmode="day" aria-pressed="${!perBet}">1日ごと</button><button type="button" data-simmode="bet" aria-pressed="${perBet}">1点ごと</button></div>` : '';
+  const sw = [DKEY, D1KEY, D0KEY, DVHKEY, DVLKEY].includes(key) ? `<div class="simsw" role="group" aria-label="グラフの単位"><button type="button" data-simmode="day" aria-pressed="${!perBet}">1日ごと</button><button type="button" data-simmode="bet" aria-pressed="${perBet}">1点ごと</button></div>` : '';
   const SIM_FROM = from;
   if (S.pts.length < 3) return `<section class="score"><h2>${title}（${+SIM_FROM.slice(5, 7)}/${+SIM_FROM.slice(8)}から・入金${yen(start)}）</h2>${note}<div class="k">${S.pts.length === 2 ? `1日目 ${S.bank - start >= 0 ? '+' : ''}${yen(S.bank - start)}（${S.bets}点）` : '毎朝、前日の分を記録します'}</div></section>`;
   const W = 340, H = 170, L = 16, T = 10, B = 20;
@@ -1012,7 +1014,9 @@ function render() {
   if (SPLIT() && state.view === 'done') html += splitScore(state.races.filter((r) => state.venue === 0 || r.jcd === state.venue)) + renderSim(DKEY, '仮想損益（自分の賭け金でオッズが下がる分を差し引き済み）', D_SIM_FROM, '2026-11-25',
     '<div class="k">締切約2〜3分前に実際に決めた買い目とその時のオッズで計算。2連複の売上を1レース20万円と仮定して、自分の賭け金でオッズが下がる分を差し引いています（その日の結果は夜のまとめの通知の後に記録）</div>', true)
     + renderSim(D1KEY, '内訳: 買い目に1号艇を含む', D_SIM_FROM, '2026-11-25', '<div class="k">上の買い目のうち、1号艇が入っている目（1=2・1=3など）だけ。同じ入金額から始めた場合</div>', true)
-    + renderSim(D0KEY, '内訳: 買い目に1号艇を含まない', D_SIM_FROM, '2026-11-25', '<div class="k">上の買い目のうち、1号艇が入っていない目（2=3・3=4など）だけ。過去10か月の検証では回収率98%と、1号艇を含む目（129%）より弱め。300点の見直しで、見送るかを決めます</div>', true);
+    + renderSim(D0KEY, '内訳: 買い目に1号艇を含まない', D_SIM_FROM, '2026-11-25', '<div class="k">上の買い目のうち、1号艇が入っていない目（2=3・3=4など）だけ。過去10か月の検証では回収率98%と、1号艇を含む目（129%）より弱め。300点の見直しで、見送るかを決めます</div>', true)
+    + renderSim(DVHKEY, '内訳: 過去に強かった12場', D_SIM_FROM, '2026-11-25', '<div class="k">三国・福岡・大村・戸田・徳山・唐津・常滑・丸亀・浜名湖・江戸川・平和島・若松。2026年1〜10月の検証（確定オッズ）で割れ狙いの回収率が高かった半分。場の分け方は実際の記録とは別のデータで決めています</div>', true)
+    + renderSim(DVLKEY, '内訳: 過去に弱かった12場', D_SIM_FROM, '2026-11-25', '<div class="k">下関・鳴門・桐生・多摩川・住之江・尼崎・宮島・芦屋・津・蒲郡・びわこ・児島。上と同じ検証で回収率が低かった半分</div>', true);
   else if (state.view === 'done' && !SPLIT()) html += triScore(state.races.filter((r) => state.venue === 0 || r.jcd === state.venue));
   else if (state.view === 'done') html += renderScore(rs) + (SHOW_EXACTA ? renderSim() : '') + renderSim(QKEY, '2連複の仮想損益（自分の賭け金でオッズが下がる分を差し引き済み）', Q_SIM_FROM, Q_LIVE_FROM,
     '<div class="k">締切約2〜3分前に実際に決めた買い目と、その時のオッズだけで計算します（その日の結果は夜のまとめの通知の後に記録）。自分の賭け金で2連複のオッズが下がる分を差し引き済み（2連複の売上を1レース20万円と仮定）</div>', true) + renderSim(KKEY, '拡連複の仮想損益（自分の賭け金でオッズが下がる分を差し引き済み）', K_SIM_FROM, K_SIM_FROM,

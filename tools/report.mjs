@@ -24,7 +24,12 @@ const FKEY = '3連複（記録のみ）';
 const DKEY = '2連複 予想と人気が割れた時';                    // 11/25から確率20%以上だけ（前の日にも同じ条件を当てはめて記録）
 const DLKEY = '2連複 割れ狙い（確率20%未満・記録のみ）';
 const D1KEY = '2連複 割れ狙い（1号艇を含む）';      // DKEY を買い目に1号艇を含むかで分けたもの（グラフ用）
-const D0KEY = '2連複 割れ狙い（1号艇を含まない）';     // 割れていて5倍以上だが確率20%未満（買わない）
+const D0KEY = '2連複 割れ狙い（1号艇を含まない）';
+// 場の上位半分・下位半分: 2026年1〜10月の公平な検証（確定オッズ）で、割れ狙い（確率20%以上）の回収率が高かった12場 / 低かった12場。
+// 実際の記録とは別のデータで決めておき、実際の記録で強い場が今も強いかを確かめる（実際の記録で決めると、必ずそう見えてしまうため）
+const TOP_VENUES = [10, 22, 24, 2, 18, 23, 8, 15, 6, 3, 4, 20];   // 三国 福岡 大村 戸田 徳山 唐津 常滑 丸亀 浜名湖 江戸川 平和島 若松
+const DVHKEY = '2連複 割れ狙い（過去に強かった12場）';
+const DVLKEY = '2連複 割れ狙い（過去に弱かった12場）';     // 割れていて5倍以上だが確率20%未満（買わない）
 const WKEY = '単勝（記録のみ）';
 const LIST = { trifecta: 'trifecta', trio: 'trio', exacta: 'exacta', quinella: 'quinella', quinella_place: 'wide', win: 'win', place: 'place' };
 
@@ -87,11 +92,12 @@ for (const ymd of dates) {
       if (split) {
         const c = d.top.combo;
         if (key === DKEY) {   // 1号艇を含むかで分けた記録も同じように付ける
-          const sk = c.split('=').includes('1') ? D1KEY : D0KEY;
-          const y = s.rec[sk] || (s.rec[sk] = { bets: 0, hits: 0, ret: 0, races: 0, hitOdds: [], seq: [] });
-          y.bets++;
-          if (c.split('=').map(Number).some((b) => refundsN.includes(b))) { y.ret += 100; y.seq.push([r.closedAt || '', 1]); }
-          else { const a = pay(r.payouts.quinella || [], c); if (a) { y.hits++; y.ret += a; y.hitOdds.push([a / 100, 1]); } y.seq.push([r.closedAt || '', a / 100]); }
+          for (const sk of [c.split('=').includes('1') ? D1KEY : D0KEY, TOP_VENUES.includes(r.jcd) ? DVHKEY : DVLKEY]) {
+            const y = s.rec[sk] || (s.rec[sk] = { bets: 0, hits: 0, ret: 0, races: 0, hitOdds: [], seq: [] });
+            y.bets++;
+            if (c.split('=').map(Number).some((b) => refundsN.includes(b))) { y.ret += 100; y.seq.push([r.closedAt || '', 1]); }
+            else { const a = pay(r.payouts.quinella || [], c); if (a) { y.hits++; y.ret += a; y.hitOdds.push([a / 100, 1]); } y.seq.push([r.closedAt || '', a / 100]); }
+          }
         }
         x.bets++;
         const seq = x.seq || (x.seq = []);   // 1点ごとの記録 [締切, 払戻の倍率（外れ0・返還1）]（1点ごとのグラフ用）
