@@ -32,7 +32,13 @@ const DVHKEY = '2連複 割れ狙い（過去に強かった12場）';
 const DVLKEY = '2連複 割れ狙い（過去に弱かった12場）';
 const DV1KEY = '2連複 割れ狙い（強かった12場・1号艇を含む）';
 const DV6KEY = '2連複 割れ狙い（強かった6場・1号艇を含む）';
-const DV6AKEY = '2連複 割れ狙い（強かった6場）';   // TOP_VENUES の上位6場（三国 福岡 大村 戸田 徳山 唐津）     // 割れていて5倍以上だが確率20%未満（買わない）
+const DV6AKEY = '2連複 割れ狙い（強かった6場）';
+const DWKEY = '2連複 割れ狙い（平日のみ）';   // 土日・祝日を除く
+const HOLIDAYS = new Set(['2026-01-01', '2026-01-12', '2026-02-11', '2026-02-23', '2026-03-20', '2026-04-29', '2026-05-03', '2026-05-04', '2026-05-05', '2026-05-06',
+  '2026-07-20', '2026-08-11', '2026-09-21', '2026-09-22', '2026-09-23', '2026-10-12', '2026-11-03', '2026-11-23',
+  '2027-01-01', '2027-01-11', '2027-02-11', '2027-02-23', '2027-03-21', '2027-03-22', '2027-04-29', '2027-05-03', '2027-05-04', '2027-05-05',
+  '2027-07-19', '2027-08-11', '2027-09-20', '2027-09-23', '2027-10-11', '2027-11-03', '2027-11-23']);   // 国民の祝日・振替休日（2027年まで）
+const isWeekday = (ymd) => { const w = new Date(`${ymd}T12:00:00+09:00`).getUTCDay(); return w !== 0 && w !== 6 && !HOLIDAYS.has(ymd); };   // TOP_VENUES の上位6場（三国 福岡 大村 戸田 徳山 唐津）     // 割れていて5倍以上だが確率20%未満（買わない）
 const WKEY = '単勝（記録のみ）';
 const LIST = { trifecta: 'trifecta', trio: 'trio', exacta: 'exacta', quinella: 'quinella', quinella_place: 'wide', win: 'win', place: 'place' };
 
@@ -100,6 +106,7 @@ for (const ymd of dates) {
           if (has1 && TOP_VENUES.includes(r.jcd)) subs.push(DV1KEY);
           if (has1 && TOP_VENUES.slice(0, 6).includes(r.jcd)) subs.push(DV6KEY);
           if (TOP_VENUES.slice(0, 6).includes(r.jcd)) subs.push(DV6AKEY);
+          if (isWeekday(ymd)) subs.push(DWKEY);
           for (const sk of subs) {
             const y = s.rec[sk] || (s.rec[sk] = { bets: 0, hits: 0, ret: 0, races: 0, hitOdds: [], seq: [] });
             y.bets++;
