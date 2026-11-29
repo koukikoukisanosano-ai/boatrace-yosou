@@ -29,7 +29,9 @@ const D0KEY = '2連複 割れ狙い（1号艇を含まない）';
 // 実際の記録とは別のデータで決めておき、実際の記録で強い場が今も強いかを確かめる（実際の記録で決めると、必ずそう見えてしまうため）
 const TOP_VENUES = [10, 22, 24, 2, 18, 23, 8, 15, 6, 3, 4, 20];   // 三国 福岡 大村 戸田 徳山 唐津 常滑 丸亀 浜名湖 江戸川 平和島 若松
 const DVHKEY = '2連複 割れ狙い（過去に強かった12場）';
-const DVLKEY = '2連複 割れ狙い（過去に弱かった12場）';     // 割れていて5倍以上だが確率20%未満（買わない）
+const DVLKEY = '2連複 割れ狙い（過去に弱かった12場）';
+const DV1KEY = '2連複 割れ狙い（強かった12場・1号艇を含む）';
+const DV6KEY = '2連複 割れ狙い（強かった6場・1号艇を含む）';   // TOP_VENUES の上位6場（三国 福岡 大村 戸田 徳山 唐津）     // 割れていて5倍以上だが確率20%未満（買わない）
 const WKEY = '単勝（記録のみ）';
 const LIST = { trifecta: 'trifecta', trio: 'trio', exacta: 'exacta', quinella: 'quinella', quinella_place: 'wide', win: 'win', place: 'place' };
 
@@ -92,7 +94,11 @@ for (const ymd of dates) {
       if (split) {
         const c = d.top.combo;
         if (key === DKEY) {   // 1号艇を含むかで分けた記録も同じように付ける
-          for (const sk of [c.split('=').includes('1') ? D1KEY : D0KEY, TOP_VENUES.includes(r.jcd) ? DVHKEY : DVLKEY]) {
+          const has1 = c.split('=').includes('1');
+          const subs = [has1 ? D1KEY : D0KEY, TOP_VENUES.includes(r.jcd) ? DVHKEY : DVLKEY];
+          if (has1 && TOP_VENUES.includes(r.jcd)) subs.push(DV1KEY);
+          if (has1 && TOP_VENUES.slice(0, 6).includes(r.jcd)) subs.push(DV6KEY);
+          for (const sk of subs) {
             const y = s.rec[sk] || (s.rec[sk] = { bets: 0, hits: 0, ret: 0, races: 0, hitOdds: [], seq: [] });
             y.bets++;
             if (c.split('=').map(Number).some((b) => refundsN.includes(b))) { y.ret += 100; y.seq.push([r.closedAt || '', 1]); }
