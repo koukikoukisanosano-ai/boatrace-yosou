@@ -9,6 +9,9 @@ on:
       args:
         description: '追加の引数'
         default: ''
+      fetch_day:
+        description: 'この日の Open API を先に取り直す（YYYY-MM-DD、空なら何もしない）'
+        default: ''
 
 permissions:
   contents: read
@@ -31,6 +34,9 @@ jobs:
         with:
           node-version: '22'
       - run: pip install -r requirements.txt lightgbm
+      - name: その日の Open API
+        if: inputs.fetch_day != ''
+        run: python tools/fetch_openapi.py --from ${{ inputs.fetch_day }} --to ${{ inputs.fetch_day }} --refresh 0 || true
       - name: 近況の下地と学習用の表（2024年9月〜）
         run: |
           gh release download mbrace-data -p hist_base.json.gz -D data
