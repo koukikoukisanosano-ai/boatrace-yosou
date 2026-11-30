@@ -41,6 +41,7 @@ SITES = {
 }
 # 場ごとの特別なページ（わかっているもの）。{R}=レース番号, {RR}=2桁, {D}=YYYYMMDD
 SPECIAL = {
+    7: ["/asp/gamagori/sp/kyogi/kyogihtml/recomend/recomend{D}{JJ}{RR}.htm?page=yosen"],   # 過去の日付も残っている
     8: ["/raceguide/kyogi15/{R}/"],
     12: ["/asp/kyogi/12/pc/st02{RR}.htm", "/asp/kyogi/12/sp/yoso05{RR}.htm"],
     16: ["/asp/kyogi/16/sp/yoso05{RR}.htm", "/asp/kyogi/16/pc/st02{RR}.htm"],
@@ -52,10 +53,43 @@ LABELS = [("半周", "半周"), ("一周", "一周"), ("1周", "一周"), ("ま�
 
 def label_of(h: str):
     h = h.replace(" ", "").replace("　", "")
+    if "評価" in h or "順位" in h:
+        return None
     for k, v in LABELS:
         if k in h:
             return v
     return None
+
+
+def _grid(rows):
+    """rowspan/colspan を展開して、行ごとのセル文字列の表（2次元）にする"""
+    grid, carry = [], {}
+    for tr in rows:
+        line, col = [], 0
+        cells = tr.find_all(["th", "td"])
+        it = iter(cells)
+        while True:
+            while col in carry:
+                txt, left = carry[col]
+                line.append(txt)
+                if left <= 1:
+                    del carry[col]
+                else:
+                    carry[col] = (txt, left - 1)
+                col += 1
+            c = next(it, None)
+            if c is None:
+                break
+            txt = c.get_text(" ", strip=True)
+            cs = int(c.get("colspan") or 1) if str(c.get("colspan") or "1").isdigit() else 1
+            rs = int(c.get("rowspan") or 1) if str(c.get("rowspan") or "1").isdigit() else 1
+            for _ in range(cs):
+                line.append(txt)
+                if rs > 1:
+                    carry[col] = (txt, rs - 1)
+                col += 1
+        grid.append(line)
+    return grid
 
 
 def num(s: str):
@@ -65,36 +99,43 @@ def num(s: str):
 
 
 def parse_tables(html: str):
-    """一周・まわり足などの見出しがある表を読む → {枠: {項目: 値}}"""
+    """一周・まわり足などの見出しがある表を読む → {枠: {項目: 値}}（見出しが2段・結合セルの表にも対応）"""
     soup = BeautifulSoup(html, "lxml")
     for t in soup.find_all("table"):
         rows = t.find_all("tr")
         if not rows:
             continue
-        head = None
-        for i, tr in enumerate(rows[:3]):
-            cells = [c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
-            labs = [label_of(c) for c in cells]
-            if any(l in ("一周", "まわり足", "半周") for l in labs):
-                head, start = labs, i + 1
-                break
-        if not head:
+        grid = _grid(rows)
+        # 見出し行: 上から見て「一周/まわり足/半周」が出てくるまで。列の名前は下の段を優先
+        hend = None
+        for i, line in enumerate(grid[:4]):
+            if any(label_of(c) in ("一周", "まわり足", "半周") for c in line):
+                hend = i
+        if hend is None:
             continue
+        ncol = max(len(l) for l in grid[: hend + 1])
+        head = []
+        for j in range(ncol):
+            lab = None
+            for i in range(hend, -1, -1):
+                if j < len(grid[i]):
+                    lab = label_of(grid[i][j])
+                    if lab:
+                        break
+            head.append(lab if lab not in head else None)
         boats = {}
-        for tr in rows[start:]:
-            cells = [c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
-            if not cells:
+        for line in grid[hend + 1:]:
+            if not line:
                 continue
-            w = re.match(r"^([1-6])\b", cells[0])
+            w = re.match(r"^([1-6])\b", line[0])
             if not w or w.group(1) in boats:
                 continue
-            # 見出しと列の数が合わない（枠の列が結合など）ときは右寄せで合わせる
-            off = len(cells) - len(head)
+            off = len(line) - len(head) if len(line) > len(head) else 0
             vals = {}
             for j, lab in enumerate(head):
-                k = j + off if off > 0 else j
-                if lab and 0 <= k < len(cells):
-                    v = num(cells[k].split(" ")[0])
+                k = j + off
+                if lab and 0 <= k < len(line):
+                    v = num(line[k].split(" ")[0])
                     if v is not None:
                         vals[lab] = v
             if vals:
