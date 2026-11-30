@@ -1,0 +1,39 @@
+name: 展開モデルの検証（2着・3着の学び方）
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: 'tools/ のスクリプト'
+        default: 'tenkai_rank.py'
+      args:
+        description: '追加の引数'
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  exp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      TZ: Asia/Tokyo
+      PYTHONUTF8: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements.txt lightgbm
+      - name: 近況の下地と学習用の表（2024年9月〜）
+        run: |
+          gh release download mbrace-data -p hist_base.json.gz -D data
+          node --max-old-space-size=12000 tools/build_dataset.mjs work/full
+      - name: 検証
+        run: python tools/${{ inputs.script }} --work work/full ${{ inputs.args }} 2>&1 | grep -v -E "Warning|g = df|df\[\"tech\"\]"
