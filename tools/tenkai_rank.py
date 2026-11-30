@@ -83,6 +83,32 @@ def fit_rank(x, y, g, a):
     return RankModel(bst)
 
 
+def fit_s_rank(X, present, place, tech, a):
+    """1着×決まり手を「この中のどれか（艇×決まり手の最大30通り）」の当てっこで学習"""
+    R, B, F = X.shape
+    TT = 5
+    rows = np.repeat(np.arange(R), B * TT); bb = np.tile(np.repeat(np.arange(B), TT), R); tt = np.tile(np.arange(1, TT + 1), R * B)
+    keep = present[rows, bb]
+    winner_ok = ((place == 1).sum(1) == 1) & (tech > 0)
+    keep &= winner_ok[rows]
+    rows, bb, tt = rows[keep], bb[keep], tt[keep]
+    x = np.concatenate([X[rows, bb], np.eye(TT, dtype=np.float32)[tt - 1]], 1)
+    y = ((place[rows, bb] == 1) & (tech[rows] == tt)).astype(float)
+    V.log(f"S（当てっこ）の行 {len(y)}")
+    return fit_rank(x, y, rows, a)
+
+
+def s_rank_probs(Sm, X, present):
+    R, B, F = X.shape
+    S = np.zeros((R, B, 6))
+    for b in range(B):
+        for t in range(1, 6):
+            x = np.concatenate([X[:, b, :], np.tile(np.eye(5, dtype=np.float32)[t - 1], (R, 1))], 1)
+            S[:, b, t] = Sm.predict_proba(x)[:, 1]
+    S = np.where(present[:, :, None], S, 0)
+    return S / np.maximum(S.sum((1, 2), keepdims=True), 1e-12)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", required=True)
@@ -91,6 +117,7 @@ def main():
     ap.add_argument("--iters", type=int, default=600)
     ap.add_argument("--lr", type=float, default=0.05)
     ap.add_argument("--leaves", type=int, default=31)
+    ap.add_argument("--s-rank", action="store_true")
     a = ap.parse_args()
     df, feats = TK.load(Path(a.work))
     df = df[df.date <= a.valid_to]
@@ -109,8 +136,15 @@ def main():
     S = TK.scenario_probs(Sm, X_v, pr_v); del tr
     V.log("S（1着×決まり手）学習")
     res = {}
-    for name in ["v1", "v2", "v2rank"]:
-        if name == "v2rank":
+    names = ["v1", "v2", "v2rank"]
+    if a.s_rank:
+        Sr = s_rank_probs(fit_s_rank(X_t, pr_t, pl_t, tech_t, a), X_v, pr_v)
+        V.log("S（当てっこ）学習")
+        names = ["v1", "v2rank", "v2rank+S"]
+    for name in names:
+        if name == "v2rank+S":
+            S = Sr
+        if name.startswith("v2rank"):
             x2, y2, g2 = stage_rows_g(X_t, pr_t, pl_t, tech_t, fi, 2); N2 = fit_rank(x2, y2, g2, a); del x2, y2, g2
             x3, y3, g3 = stage_rows_g(X_t, pr_t, pl_t, tech_t, fi, 3); N3 = fit_rank(x3, y3, g3, a); del x3, y3, g3
             v2 = True
@@ -121,7 +155,7 @@ def main():
         tri = V.tri_v(S, N2, N3, X_v, pr_v, fi, v2)
         m = TK.metrics(tri, pl_v, pr_v); m.update(V.extra_metrics(tri, pl_v, pr_v)); res[name] = m
         V.log(name, json.dumps({k: round(v, 4) for k, v in m.items()}, ensure_ascii=False))
-    for k in ["v2", "v2rank"]:
+    for k in [n for n in names if n != "v1"]:
         V.log(f"{k} − v1:", json.dumps({kk: round(res[k][kk] - res["v1"][kk], 4) for kk in res["v1"] if kk != "races"}, ensure_ascii=False))
 
 
