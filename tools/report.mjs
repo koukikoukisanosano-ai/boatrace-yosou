@@ -34,6 +34,7 @@ const DV1KEY = '2連複 割れ狙い（強かった12場・1号艇を含む）';
 const DV6KEY = '2連複 割れ狙い（強かった6場・1号艇を含む）';
 const DV6AKEY = '2連複 割れ狙い（強かった6場）';
 const DWKEY = '2連複 割れ狙い（平日のみ）';   // 土日・祝日を除く
+const HKEY = '2連複 割れ狙い（ハイブリッド・参考）';   // 別のモデル（tools/hybrid.py）で同じルールを当てはめた記録。本番の買い目とは別
 const HOLIDAYS = new Set(['2026-01-01', '2026-01-12', '2026-02-11', '2026-02-23', '2026-03-20', '2026-04-29', '2026-05-03', '2026-05-04', '2026-05-05', '2026-05-06',
   '2026-07-20', '2026-08-11', '2026-09-21', '2026-09-22', '2026-09-23', '2026-10-12', '2026-11-03', '2026-11-23',
   '2027-01-01', '2027-01-11', '2027-02-11', '2027-02-23', '2027-03-21', '2027-03-22', '2027-04-29', '2027-05-03', '2027-05-04', '2027-05-05',
@@ -57,6 +58,8 @@ for (const ymd of dates) {
   // その日に締切前に取ったオッズ（ページと同じように予想に混ぜる）
   const liveFile = path.join(ROOT, 'docs', 'live', `${compact}.json`);
   const live = fs.existsSync(liveFile) ? JSON.parse(fs.readFileSync(liveFile, 'utf8')) : null;
+  const hybFile = path.join(ROOT, 'docs', 'live', 'hybrid', `${compact}.json`);
+  const hyb = fs.existsSync(hybFile) ? JSON.parse(fs.readFileSync(hybFile, 'utf8')) : null;
   if (live && live.odds) for (const r of races) { const o = live.odds[`${r.jcd}-${r.rno}`]; if (o && o.t) r.odds = { t: o.t, e: o.e }; }
   const preds = {};   // その日のモデルで出した2連単の確率（オッズを混ぜる前）: 締切前オッズの動きの検証用（tools/odds_drift.py）
   const s = { date: ymd, model: model.version, races: 0, top1: 0, tri1: 0, tri1Ret: 0, tri5: 0, tri5Ret: 0, ex1: 0, ex1Ret: 0, withOdds: 0, rec: {} };
@@ -122,6 +125,18 @@ for (const ymd of dates) {
           if (a) { x.hits++; x.ret += a; x.hitOdds.push([a / 100, 1]); }
           seq.push([r.closedAt || '', a / 100]);
         }
+      }
+    }
+    // ハイブリッド（参考）: 本番が判定した瞬間のオッズで、別のモデルの買い目を当てはめたもの（tools/hybrid.py → docs/live/hybrid）
+    const hp = hyb && hyb.picks && hyb.picks[`${r.jcd}-${r.rno}`];
+    if (hp && hp.state && hp.top) {
+      const x = s.rec[HKEY] || (s.rec[HKEY] = { bets: 0, hits: 0, ret: 0, races: 0, hitOdds: [], seq: [] });
+      x.races++;
+      if (hp.state === 'buy') {
+        const c = hp.top.combo;
+        x.bets++;
+        if (c.split('=').map(Number).some((b) => refundsN.includes(b))) { x.ret += 100; x.seq.push([r.closedAt || '', 1]); }
+        else { const a = pay(r.payouts.quinella || [], c); if (a) { x.hits++; x.ret += a; x.hitOdds.push([a / 100, 1]); } x.seq.push([r.closedAt || '', a / 100]); }
       }
     }
     // 単勝（記録のみ）: docs/live の picks[].w

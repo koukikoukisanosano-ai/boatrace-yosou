@@ -1,0 +1,99 @@
+name: ハイブリッドモデル（参考・別枠）の記録
+
+on:
+  schedule:
+    - cron: '45 14 * * *'   # 毎晩 23:45（日本時間）
+    - cron: '30 17 * * *'   # 2:30 念のためもう一度（できていなければ）
+  workflow_dispatch:
+    inputs:
+      days:
+        description: '日付（YYYY-MM-DD または YYYY-MM-DD:YYYY-MM-DD。空なら今日）'
+        default: ''
+      train_until:
+        description: 'この日までで学習し直す（空なら週1回の自動）'
+        default: ''
+      baseline:
+        description: '確かめ用に今の作りも出す'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: hybrid
+  cancel-in-progress: false
+
+jobs:
+  hybrid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    env:
+      TZ: Asia/Tokyo
+      PYTHONUTF8: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 日付
+        id: d
+        run: |
+          D="${{ inputs.days }}"; [ -z "$D" ] && D=$(date -d '12 hours ago' +%F)   # 夜中の再実行でも、その前の日
+          echo "days=$D" >> $GITHUB_OUTPUT
+          echo "from=${D%%:*}" >> $GITHUB_OUTPUT; T=${D##*:}; echo "to=$T" >> $GITHUB_OUTPUT
+          F=$(echo ${D##*:} | tr -d -)
+          if [ ! -f docs/live/$F.json ]; then echo "skip=1" >> $GITHUB_OUTPUT; echo "その日の本番の記録がありません"; fi
+      - uses: actions/setup-python@v5
+        if: steps.d.outputs.skip != '1'
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v4
+        if: steps.d.outputs.skip != '1'
+        with:
+          node-version: '22'
+      - name: 準備
+        if: steps.d.outputs.skip != '1'
+        run: |
+          pip install -r requirements.txt lightgbm
+          python tools/fetch_openapi.py --from ${{ steps.d.outputs.from }} --to ${{ steps.d.outputs.to }} --refresh 0 || true
+          gh release download mbrace-data -p hist_base.json.gz -D data
+          node --max-old-space-size=12000 tools/build_dataset.mjs work/full
+          mkdir -p work; gh release download hybrid-model -p hybrid_model.pkl.gz -D work 2>/dev/null || echo "保存したモデルはまだありません"
+      - name: ハイブリッドで判定
+        if: steps.d.outputs.skip != '1'
+        run: |
+          python tools/hybrid.py --work work/full --days "${{ steps.d.outputs.days }}" \
+            ${{ inputs.train_until && format('--train-until {0}', inputs.train_until) || '' }} ${{ inputs.baseline && '--baseline' || '' }} \
+            2>&1 | grep -v -E "Warning|g = df|df\[\"tech\"\]" | tee work/hybrid.log
+          if grep -q '^TRAINED' work/hybrid.log; then
+            gh release view hybrid-model >/dev/null 2>&1 || gh release create hybrid-model --title "ハイブリッドモデル（参考）" --notes "tools/hybrid.py が使う学習済みモデル（自動で置き換え）"
+            gh release upload hybrid-model work/hybrid_model.pkl.gz --clobber
+          fi
+      - name: 答え合わせ
+        if: steps.d.outputs.skip != '1'
+        run: |
+          python - <<'P' > work/days.txt
+          from datetime import date, timedelta
+          a, b = "${{ steps.d.outputs.from }}", "${{ steps.d.outputs.to }}"
+          d0, d1 = date.fromisoformat(a), date.fromisoformat(b)
+          print(" ".join((d0 + timedelta(days=i)).isoformat() for i in range((d1 - d0).days + 1)))
+          P
+          node tools/report.mjs $(cat work/days.txt)
+      - name: 保存
+        if: steps.d.outputs.skip != '1'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/live/hybrid docs/data/report.json data/openapi
+          git diff --cached --quiet && { echo "変更なし"; exit 0; }
+          git commit -q -m "ハイブリッド（参考）の記録 ${{ steps.d.outputs.days }}"
+          for i in 1 2 3 4 5 6; do
+            if git pull -q --rebase -X theirs && git push -q; then echo "保存しました"; exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 7))
+          done
+          exit 1
+      - name: ページを更新
+        if: steps.d.outputs.skip != '1'
+        run: gh workflow run pages.yml --ref main || true
