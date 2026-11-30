@@ -12,10 +12,6 @@ on:
       train_until:
         description: 'この日までで学習し直す（空なら週1回の自動）'
         default: ''
-      baseline:
-        description: '確かめ用に今の作りも出す'
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -64,7 +60,7 @@ jobs:
         if: steps.d.outputs.skip != '1'
         run: |
           python tools/hybrid.py --work work/full --days "${{ steps.d.outputs.days }}" \
-            ${{ inputs.train_until && format('--train-until {0}', inputs.train_until) || '' }} ${{ inputs.baseline && '--baseline' || '' }} \
+            ${{ inputs.train_until && format('--train-until {0}', inputs.train_until) || '' }} \
             2>&1 | grep -v -E "Warning|g = df|df\[\"tech\"\]" | tee work/hybrid.log
           if grep -q '^TRAINED' work/hybrid.log; then
             gh release view hybrid-model >/dev/null 2>&1 || gh release create hybrid-model --title "ハイブリッドモデル（参考）" --notes "tools/hybrid.py が使う学習済みモデル（自動で置き換え）"
@@ -89,7 +85,7 @@ jobs:
           git diff --cached --quiet && { echo "変更なし"; exit 0; }
           git commit -q -m "ハイブリッド（参考）の記録 ${{ steps.d.outputs.days }}"
           for i in 1 2 3 4 5 6; do
-            if git pull -q --rebase -X theirs && git push -q; then echo "保存しました"; exit 0; fi
+            if git pull -q --rebase --autostash -X theirs && git push -q; then echo "保存しました"; exit 0; fi
             git rebase --abort 2>/dev/null || true
             sleep $((i * 7))
           done

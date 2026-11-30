@@ -34,7 +34,8 @@ const DV1KEY = '2連複 割れ狙い（強かった12場・1号艇を含む）';
 const DV6KEY = '2連複 割れ狙い（強かった6場・1号艇を含む）';
 const DV6AKEY = '2連複 割れ狙い（強かった6場）';
 const DWKEY = '2連複 割れ狙い（平日のみ）';   // 土日・祝日を除く
-const HKEY = '2連複 割れ狙い（ハイブリッド・参考）';   // 別のモデル（tools/hybrid.py）で同じルールを当てはめた記録。本番の買い目とは別
+const HKEY = '2連複 割れ狙い（ハイブリッド・参考）';
+const HBKEY = '2連複 割れ狙い（比べる用・今のモデルを同じ計算で）';   // tools/hybrid.py の base: ハイブリッドと同じ計算の仕方で今の作り   // 別のモデル（tools/hybrid.py）で同じルールを当てはめた記録。本番の買い目とは別
 const HOLIDAYS = new Set(['2026-01-01', '2026-01-12', '2026-02-11', '2026-02-23', '2026-03-20', '2026-04-29', '2026-05-03', '2026-05-04', '2026-05-05', '2026-05-06',
   '2026-07-20', '2026-08-11', '2026-09-21', '2026-09-22', '2026-09-23', '2026-10-12', '2026-11-03', '2026-11-23',
   '2027-01-01', '2027-01-11', '2027-02-11', '2027-02-23', '2027-03-21', '2027-03-22', '2027-04-29', '2027-05-03', '2027-05-04', '2027-05-05',
@@ -128,9 +129,10 @@ for (const ymd of dates) {
       }
     }
     // ハイブリッド（参考）: 本番が判定した瞬間のオッズで、別のモデルの買い目を当てはめたもの（tools/hybrid.py → docs/live/hybrid）
-    const hp = hyb && hyb.picks && hyb.picks[`${r.jcd}-${r.rno}`];
-    if (hp && hp.state && hp.top) {
-      const x = s.rec[HKEY] || (s.rec[HKEY] = { bets: 0, hits: 0, ret: 0, races: 0, hitOdds: [], seq: [] });
+    for (const [hk, part] of [[HKEY, 'picks'], [HBKEY, 'base']]) {
+      const hp = hyb && hyb[part] && hyb[part][`${r.jcd}-${r.rno}`];
+      if (!hp || !hp.state || !hp.top) continue;
+      const x = s.rec[hk] || (s.rec[hk] = { bets: 0, hits: 0, ret: 0, races: 0, hitOdds: [], seq: [] });
       x.races++;
       if (hp.state === 'buy') {
         const c = hp.top.combo;

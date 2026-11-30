@@ -7,7 +7,8 @@
 - 判定に使うオッズは、本番が締切約2分前に判定した時のオッズ（docs/live の odds[].q0、無ければ q）。本番と同じ瞬間の値
 - ルールは本番と同じ: 予想の1番の2連複 ≠ 人気の1番、その時のオッズ5倍以上、確率20%以上
 - 学習は週1回（前の学習から7日たったら、その日の前日までで学び直す）。モデルは work/hybrid_model.pkl.gz
-- --baseline: 同じ作り方で今の作り（展開 v1 ＋ 全体モデル）も出して、本番の買い目とどれだけ同じになるかを確かめる
+- 同じ計算の仕方で今の作り（展開 v1 ＋ 全体モデル）も出す（"base"）。本番のページの計算とは細かい所が違い、本番の買い目と8割ほどしか一致しないので、
+  ハイブリッドの良し悪しはこの「同じ計算の今の作り」と比べるのが公平
 出力: docs/live/hybrid/YYYYMMDD.json  {"model": 学習した最後の日, "picks": {"jcd-rno": {state, top, fav}}, "base": {...}}
 """
 from __future__ import annotations
@@ -157,7 +158,7 @@ def main():
     ap.add_argument("--days", required=True)
     ap.add_argument("--train-until", default="")
     ap.add_argument("--model", default="work/hybrid_model.pkl.gz")
-    ap.add_argument("--baseline", action="store_true")
+    ap.add_argument("--no-baseline", dest="baseline", action="store_false", help="比べる用の今の作り（同じ計算）を出さない")
     ap.add_argument("--retrain-days", type=int, default=7)
     a = ap.parse_args()
     a.ra = SimpleNamespace(iters=600, lr=0.05, leaves=31)
