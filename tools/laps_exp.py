@@ -110,6 +110,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", default="work/full")
     ap.add_argument("--venues", default="7,11,23")
+    ap.add_argument("--only-venues", action="store_true", help="学習も対象場のレースだけで行う（オリジナル展示が効く余地を大きくする）")
     a = ap.parse_args()
     venues = [int(x) for x in a.venues.split(",")]
     df = pd.read_csv(Path(a.work) / "features.tsv", sep="\t", low_memory=False)
@@ -130,6 +131,8 @@ def main():
     for fname, (v0, v1) in folds.items():
         tr = df[df.date < v0]
         va_all = df[(df.date >= v0) & (df.date <= v1)]
+        if a.only_venues:
+            tr, va_all = tr[tr.jcd.isin(venues)], va_all[va_all.jcd.isin(venues)]
         vc = T.venue_course_rates(tr)
         tr, va_all = T.fill_vc(tr, vc), T.fill_vc(va_all, vc)
         # 早期打ち切りは全場の検証期間で決める（対象場だけで決めると、入れた版に有利になりうる）
