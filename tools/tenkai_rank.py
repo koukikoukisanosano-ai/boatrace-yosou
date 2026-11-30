@@ -109,6 +109,15 @@ def s_rank_probs(Sm, X, present):
     return S / np.maximum(S.sum((1, 2), keepdims=True), 1e-12)
 
 
+def exacta_of(tri):
+    import itertools
+    perms = list(itertools.permutations(range(6), 3))
+    ex = np.zeros((len(tri), 6, 6))
+    for k, (x, y, _) in enumerate(perms):
+        ex[:, x, y] += tri[:, k]
+    return ex
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", required=True)
@@ -118,6 +127,7 @@ def main():
     ap.add_argument("--lr", type=float, default=0.05)
     ap.add_argument("--leaves", type=int, default=31)
     ap.add_argument("--s-rank", action="store_true")
+    ap.add_argument("--dump", default="", help="検証期間の各レースの2連単の確率を版ごとに書き出す（JSON）")
     a = ap.parse_args()
     df, feats = TK.load(Path(a.work))
     df = df[df.date <= a.valid_to]
@@ -130,7 +140,7 @@ def main():
         tech = d.drop_duplicates("race").set_index("race").tech.reindex(ids).fillna(0).to_numpy().astype(int)
         return ids, present, place, X.astype(np.float32), tech
     _, pr_t, pl_t, X_t, tech_t = tensor(tr)
-    _, pr_v, pl_v, X_v, _ = tensor(va)
+    ids_v, pr_v, pl_v, X_v, _ = tensor(va)
     V.log(f"学習 {len(X_t)} / 検証 {len(X_v)} レース")
     Sm = TK.clf(a.iters, a.lr, a.leaves).fit(tr[feats].to_numpy(np.float32), TK.winner_class(tr))
     S = TK.scenario_probs(Sm, X_v, pr_v); del tr
@@ -140,7 +150,8 @@ def main():
     if a.s_rank:
         Sr = s_rank_probs(fit_s_rank(X_t, pr_t, pl_t, tech_t, a), X_v, pr_v)
         V.log("S（当てっこ）学習")
-        names = ["v1", "v2rank", "v2rank+S"]
+        names = ["v1", "v2", "v2rank", "v2rank+S"] if a.dump else ["v1", "v2rank", "v2rank+S"]
+    dump = {}
     for name in names:
         if name == "v2rank+S":
             S = Sr
@@ -153,8 +164,21 @@ def main():
             x2, y2 = V.stage_rows(X_t, pr_t, pl_t, tech_t, fi, 2, v2); N2 = TK.clf(a.iters, a.lr, a.leaves).fit(x2, y2); del x2, y2
             x3, y3 = V.stage_rows(X_t, pr_t, pl_t, tech_t, fi, 3, v2); N3 = TK.clf(a.iters, a.lr, a.leaves).fit(x3, y3); del x3, y3
         tri = V.tri_v(S, N2, N3, X_v, pr_v, fi, v2)
+        if a.dump:
+            dump[name] = exacta_of(tri)
         m = TK.metrics(tri, pl_v, pr_v); m.update(V.extra_metrics(tri, pl_v, pr_v)); res[name] = m
         V.log(name, json.dumps({k: round(v, 4) for k, v in m.items()}, ensure_ascii=False))
+    if a.dump:
+        meta = {}
+        for ln in open(Path(a.work) / "races.jsonl", encoding="utf-8"):
+            r = json.loads(ln)
+            meta[r["id"]] = f"{r['jcd']}-{r['rno']}|{r['date']}"
+        out = {}
+        for name, ex in dump.items():
+            out[name] = {meta.get(rid, str(rid)): {f"{i + 1}-{j + 1}": round(float(ex[k, i, j]), 6) for i in range(6) for j in range(6) if i != j}
+                         for k, rid in enumerate(ids_v)}
+        Path(a.dump).write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
+        V.log("書き出し", a.dump, len(ids_v), "レース")
     for k in [n for n in names if n != "v1"]:
         V.log(f"{k} − v1:", json.dumps({kk: round(res[k][kk] - res["v1"][kk], 4) for kk in res["v1"] if kk != "races"}, ensure_ascii=False))
 
