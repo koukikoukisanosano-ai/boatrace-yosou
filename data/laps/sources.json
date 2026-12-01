@@ -43,15 +43,5 @@
   ],
   "path": "/asp/kyogi/{JJ}/sp/yoso05{RR}.htm",
   "since": "2026-11-21"
- },
- "7": {
-  "cols": [
-   "まわり足",
-   "一周",
-   "展示",
-   "直線"
-  ],
-  "path": "/asp/gamagori/sp/kyogi/kyogihtml/recomend/recomend{D}{JJ}{RR}.htm?page=yosen",
-  "since": "2026-11-30"
  }
 }
