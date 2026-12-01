@@ -34,6 +34,7 @@ const DV1KEY = '2連複 割れ狙い（強かった12場・1号艇を含む）';
 const DV6KEY = '2連複 割れ狙い（強かった6場・1号艇を含む）';
 const DV6AKEY = '2連複 割れ狙い（強かった6場）';
 const DWKEY = '2連複 割れ狙い（平日のみ）';   // 土日・祝日を除く
+const DGKEY = '2連複 割れ狙い（平日×1号艇を含む×7倍未満）';   // 12/1に、それまでの実際の記録で良かった側の条件を全部重ねたもの（後から選んだ条件なので、12/1までは良く見えて当たり前）
 const HKEY = '2連複 割れ狙い（ハイブリッド・参考）';
 const HBKEY = '2連複 割れ狙い（比べる用・今のモデルを同じ計算で）';   // tools/hybrid.py の base: ハイブリッドと同じ計算の仕方で今の作り   // 別のモデル（tools/hybrid.py）で同じルールを当てはめた記録。本番の買い目とは別
 const HOLIDAYS = new Set(['2026-01-01', '2026-01-12', '2026-02-11', '2026-02-23', '2026-03-20', '2026-04-29', '2026-05-03', '2026-05-04', '2026-05-05', '2026-05-06',
@@ -111,6 +112,7 @@ for (const ymd of dates) {
           if (has1 && TOP_VENUES.slice(0, 6).includes(r.jcd)) subs.push(DV6KEY);
           if (TOP_VENUES.slice(0, 6).includes(r.jcd)) subs.push(DV6AKEY);
           if (isWeekday(ymd)) subs.push(DWKEY);
+          if (isWeekday(ymd) && has1 && d.top.odds < 7) subs.push(DGKEY);
           for (const sk of subs) {
             const y = s.rec[sk] || (s.rec[sk] = { bets: 0, hits: 0, ret: 0, races: 0, hitOdds: [], seq: [] });
             y.bets++;
