@@ -238,7 +238,7 @@ def main():
     use_full = "full" in mix
     vc = T.venue_course_rates(tr)
     _, m_pre, it_pre = fit_gbm(trp, vap, feats_pre)
-    valid_model = {"version": "valid", "trained_until": valid_from, "vc": vc, "mix": mix, "blend_alpha": 1,
+    valid_model = {"version": "valid", "trained_until": valid_from, "motor_fix": os.environ.get("MOTOR_FIX") == "1", "vc": vc, "mix": mix, "blend_alpha": 1,
                    "pre": {"features": feats_pre, **m_pre}, "ce": fit_ce(tr, feats), "exhibit_w": EXHIBIT_W}
     if use_full:
         vc, m_full, it_full = fit_gbm(tr, va, feats)
@@ -259,7 +259,7 @@ def main():
     vc_all = T.venue_course_rates(df)
     _, f_pre = refit_gbm(dp, feats_pre, it_pre)
     out = {
-        "version": time.strftime("%Y%m%d%H%M"), "trained_until": str(df.date.max()), "vc": vc_all,
+        "version": time.strftime("%Y%m%d%H%M"), "trained_until": str(df.date.max()), "motor_fix": os.environ.get("MOTOR_FIX") == "1", "vc": vc_all,
         # 公式の過去データ（2016〜）を近況に使って学習したか: そうなら毎朝の近況（make_state.mjs）も下地 data/hist_base.json.gz から作る
         "hist_base": bool(os.environ.get("MBRACE")), "train_from": TRAIN_FROM,
         # 直前情報ありの予想: mix のモデルを掛け合わせる（オッズは混ぜない）。展示最重視の表示では ce を exhibit_w で混ぜる

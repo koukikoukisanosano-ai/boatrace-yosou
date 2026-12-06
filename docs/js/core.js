@@ -149,8 +149,22 @@ export function activeBoats(race) {
 const COURSE_PRIOR = [null, [0.55, 0.72, 0.82], [0.14, 0.40, 0.58], [0.12, 0.35, 0.55], [0.11, 0.30, 0.50], [0.06, 0.20, 0.38], [0.03, 0.12, 0.27]];
 const shrink = (hits, n, prior, k) => (hits + k * prior) / (n + k);
 
+// 特徴量の作り方の切り替え（モデルごとに決まる。prepareModel で model.json の motor_fix を見て設定）
+//   motorFix: モーター・ボートの入れ替え（場ごとに年1回）を考える。
+//     ・入れ替え直後の節（出走表のモーター2連率が全艇0）は、2連率0を「不明」として扱い、モーターの近況も使わない
+//     ・モーターの近況は、その場の入れ替え日より後の走りだけ（同じ番号でも別のモーターなので）
+//     ・入れ替えからの日数 motorAge を材料に足す
+export const FEATURE_OPTS = { motorFix: false };
+
+// 出走表のモーター（ボート）2連率がレース内で全部0か（入れ替え直後の節）
+function allZero(boats, key) {
+  const v = boats.map((b) => b[key]).filter((x) => x !== null && x !== undefined && Number.isFinite(x));
+  return v.length >= 4 && v.every((x) => x === 0);
+}
+
 export class History {
   constructor(state) {
+    this.sw = (state && state.sw) || {}; // jcd -> モーター入れ替えの日（dayNumber、一番新しいもの）
     this.p = (state && state.p) || {}; // num -> {r: [[day, jcd, course, place(7=着外), st]], c: [[n,w,t2,t3]x6], v: {jcd: [n,w]}}
     this.m = (state && state.m) || {}; // 'jcd-motor' -> [[day, place], ...]
     this.lastDay = (state && state.lastDay) || 0;
@@ -186,7 +200,17 @@ export class History {
         while (m.length && d - m[0][0] > 60) m.shift();
       }
     }
+    if (allZero(race.boats, 'motor2')) {
+      const prev = this.sw[race.jcd];
+      if (!prev || d - prev > 150) this.sw[race.jcd] = d;
+    }
     this.lastDay = Math.max(this.lastDay, d);
+  }
+
+  // その場のモーター入れ替え日（d 以前のもの。わからなければ null）
+  switchDay(jcd, d) {
+    const s = this.sw[jcd];
+    return s && s <= d ? s : null;
   }
 
   // その日のレース用の近況（d より前の結果だけを使う）
@@ -232,7 +256,8 @@ export class History {
     const m = this.m[`${jcd}-${motorNo}`];
     const out = { avgFin: NaN_, win: NaN_, n: 0, exRel: NaN_ };
     if (!m) return out;
-    const recs = m.filter((r) => r[0] < d && d - r[0] <= 45);
+    const sw = FEATURE_OPTS.motorFix ? this.switchDay(jcd, d) : null;
+    const recs = m.filter((r) => r[0] < d && d - r[0] <= 45 && (sw === null || r[0] >= sw));
     if (!recs.length) return out;
     const rel = recs.map((r) => r[2]).filter((v) => v !== null && v !== undefined && Number.isFinite(v));
     if (rel.length >= 3) out.exRel = rel.reduce((a, b) => a + b, 0) / rel.length;
@@ -245,9 +270,11 @@ export class History {
 
   // その日に走る選手・モーターの分だけを書き出す（スマホで読む量を減らす）
   snapshotFor(races) {
-    const out = { r: {}, m: {} };
+    const out = { r: {}, m: {}, sw: {}, mf: FEATURE_OPTS.motorFix ? 1 : 0 };
     for (const race of races) {
       const d = dayNumber(race.date);
+      const s = this.switchDay(race.jcd, d);
+      if (s !== null) out.sw[race.jcd] = s;
       for (const b of race.boats) {
         if (b.num !== null && !out.r[b.num]) {
           const x = this.racer(b.num, d, race.jcd);
@@ -295,6 +322,7 @@ function compactRacer(x, jcd) {
 // スナップショット（日別に書き出した近況）を History と同じ形で引けるようにする
 export class Snapshot {
   constructor(snap) { this.s = snap || { r: {}, m: {} }; }
+  switchDay(jcd, d) { const s = (this.s.sw || {})[jcd]; return s && s <= d ? s : null; }
   racer(num, d, jcd) {
     const x = this.s.r[num];
     const out = { n90: NaN_, avgFin: NaN_, win10: NaN_, top3_10: NaN_, venueWin: NaN_, setsuAvg: NaN_, setsuN: 0, daysOff: NaN_, stAvg: NaN_, stStd: NaN_, f180: NaN_, course: null, exRel: NaN_, tk: null };
@@ -342,6 +370,8 @@ export const FEATURES = [
   'pStCourse', 'pStBias', 'stPred', 'stPredRank', 'stPredVsInner', 'stPredVsOuter',
   // その日の水面の流れ・選手のその日の調子（2レース以上前まで）
   'tdN', 'tdC1Win', 'tdOutWin', 'tdMakuri', 'tdST', 'tdRacerN', 'tdRacerPlace', 'tdRacerST',
+  // モーター・ボートの入れ替えからの日数（FEATURE_OPTS.motorFix のときだけ値が入る）
+  'motorAge',
 ];
 // 試して採用しなかった材料（2026-11: 2連単の当たり具合はわずかに良くなったが、回収率は買い方によって上下し、はっきり良くならなかった）:
 //   普段の展示の出方（選手・モーターごとの展示タイムのレース内平均との差の平均）と今日の展示との差
@@ -391,11 +421,17 @@ export function buildFeatures(race, hist, vc) {
   const exSTok = exST.map((v) => (Number.isFinite(v) && v >= 0 ? v : NaN_));
   const exSTforRank = exST.map((v) => (Number.isFinite(v) ? (v >= 0 ? v : 1.0) : NaN_)); // 展示Fは最下位扱い
   const natWin = boats.map((b) => f(b.natWin));
-  const motor2 = boats.map((b) => f(b.motor2));
+  const mfix = FEATURE_OPTS.motorFix;
+  const newMotor = mfix && allZero(boats, 'motor2');   // 入れ替え直後の節: 2連率0は「まだ走っていない」
+  const newBoat = mfix && allZero(boats, 'boat2');
+  const motor2 = boats.map((b) => (newMotor ? NaN_ : f(b.motor2)));
   const avgST = boats.map((b) => f(b.avgST));
+  const swd = mfix && hist.switchDay ? hist.switchDay(race.jcd, d) : null;
+  const motorAge = !mfix ? NaN_ : newMotor ? 0 : swd !== null ? Math.min(d - swd, 400) : NaN_;
 
   const hx = boats.map((b, i) => (b.num !== null ? hist.racer(b.num, d, race.jcd) : null));
-  const mx = boats.map((b) => (b.motorNo !== null ? hist.motor(race.jcd, b.motorNo, d) : { avgFin: NaN_, win: NaN_, n: 0, exRel: NaN_ }));
+  const noMotor = { avgFin: NaN_, win: NaN_, n: 0, exRel: NaN_ };
+  const mx = boats.map((b) => (b.motorNo !== null && !newMotor ? hist.motor(race.jcd, b.motorNo, d) : noMotor));
   const pCourse = boats.map((b, i) => {
     const h = hx[i]; const c = course[i];
     const prior = COURSE_PRIOR[c] || [1 / 6, 1 / 3, 1 / 2];
@@ -447,7 +483,8 @@ export function buildFeatures(race, hist, vc) {
       wind: ws, windSin, windCos, wave: f(race.wave), weather: f(race.weather), airTemp: f(race.airTemp), waterTemp: f(race.waterTemp),
       waku: b.waku, course: c, courseChanged: c !== b.waku ? 1 : 0, rank: f(b.rank), age: f(b.age), weight: f(b.weight),
       F: f(b.F), L: f(b.L), avgST: avgST[i], natWin: natWin[i], nat2: f(b.nat2), nat3: f(b.nat3),
-      locWin: f(b.locWin), loc2: f(b.loc2), loc3: f(b.loc3), motor2: motor2[i], motor3: f(b.motor3), boat2: f(b.boat2), boat3: f(b.boat3),
+      locWin: f(b.locWin), loc2: f(b.loc2), loc3: f(b.loc3), motor2: motor2[i], motor3: newMotor ? NaN_ : f(b.motor3),
+      boat2: newBoat ? NaN_ : f(b.boat2), boat3: newBoat ? NaN_ : f(b.boat3), motorAge,
       exTime: exTime[i], exST: exST[i], exSTF: Number.isFinite(exST[i]) ? (exST[i] < 0 ? 1 : 0) : NaN_,
       tilt: hasPv ? f(b.tilt) : NaN_, weightAdj: hasPv ? f(b.weightAdj) : NaN_, propNew: hasPv ? b.propNew : NaN_,
       partsRing: hasPv ? parts.filter((p) => p.startsWith('リング')).length : NaN_,
@@ -538,6 +575,7 @@ function pairVec(spec, xc, xa, xb, t) {
 }
 
 export function prepareModel(json) {
+  FEATURE_OPTS.motorFix = !!json.motor_fix;
   for (const key of Object.keys(json).filter((k) => k.startsWith('tenkai'))) {
     const T = json[key];
     if (!T || !T.S) continue;

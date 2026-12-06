@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { normalizeDay, History, dayNumber } from '../docs/js/core.js';
+import { normalizeDay, History, dayNumber, FEATURE_OPTS } from '../docs/js/core.js';
 import { startHistory } from './hist_base.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -44,6 +44,8 @@ async function fetchDay(ymd) {
 }
 
 // 前日までの結果で近況を作る
+// 今のモデルと同じ作り方で近況を書き出す（モーター入れ替えの扱い）
+try { FEATURE_OPTS.motorFix = !!JSON.parse(fs.readFileSync(path.join(ROOT, 'docs', 'model', 'model.json'), 'utf8')).motor_fix; } catch { /* モデルが無ければ従来どおり */ }
 const { hist } = startHistory(); // 公式の過去データの下地（data/hist_base.json.gz）があればそこから
 const base = path.join(ROOT, 'data', 'openapi');
 const files = [];

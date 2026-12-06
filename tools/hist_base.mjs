@@ -54,7 +54,7 @@ if (process.argv[2] === 'build') {
     n += races.length;
   }
   const until = path.basename(files[files.length - 1]).slice(0, 8);
-  const body = JSON.stringify({ p: hist.p, m: hist.m, lastDay: hist.lastDay, until: `${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}`, days: files.length, races: n });
+  const body = JSON.stringify({ p: hist.p, m: hist.m, sw: hist.sw, lastDay: hist.lastDay, until: `${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}`, days: files.length, races: n });
   fs.writeFileSync(out, zlib.gzipSync(body, { level: 9 }));
   console.error(`下地を作りました: ${files.length} 日・${n} レース・選手 ${Object.keys(hist.p).length} 人 → ${out}（${(fs.statSync(out).size / 1e6).toFixed(1)} MB）`);
 }

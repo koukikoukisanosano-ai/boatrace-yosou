@@ -1,0 +1,35 @@
+name: モーター入れ替え対応の検証
+
+on:
+  workflow_dispatch:
+    inputs:
+      valid_from:
+        default: '2026-04-01'
+      valid_to:
+        default: '2026-11-29'
+
+jobs:
+  exp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      TZ: Asia/Tokyo
+      PYTHONUTF8: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements.txt lightgbm
+      - name: 学習用の表（今の作り／入れ替え対応）
+        run: |
+          gh release download mbrace-data -p hist_base.json.gz -D data
+          MOTOR_FIX=0 node --max-old-space-size=12000 tools/build_dataset.mjs work/full0
+          MOTOR_FIX=1 node --max-old-space-size=12000 tools/build_dataset.mjs work/full1
+      - name: 比べる
+        run: python tools/motor_exp.py --a work/full0 --b work/full1 --valid-from ${{ inputs.valid_from }} --valid-to ${{ inputs.valid_to }}

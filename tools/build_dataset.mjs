@@ -4,7 +4,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { normalizeDay, History, Snapshot, buildFeatures, FEATURES, dayNumber } from '../docs/js/core.js';
+import { normalizeDay, History, Snapshot, buildFeatures, FEATURES, FEATURE_OPTS, dayNumber } from '../docs/js/core.js';
+// モーター・ボートの入れ替えを考える作り方（MOTOR_FIX=1）。学習したモデルの model.json の motor_fix と必ずそろえる
+FEATURE_OPTS.motorFix = process.env.MOTOR_FIX === '1';
 import { startHistory } from './hist_base.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -67,5 +69,6 @@ for (const file of files) {
   for (const race of races) hist.addRace(race); // その日が終わってから結果を取り込む
 }
 ft.end(); rj.end();
-fs.writeFileSync(path.join(OUT, 'history.json'), JSON.stringify({ p: hist.p, m: hist.m, lastDay: hist.lastDay }));
+fs.writeFileSync(path.join(OUT, 'history.json'), JSON.stringify({ p: hist.p, m: hist.m, sw: hist.sw, lastDay: hist.lastDay }));
+console.error(`モーター入れ替えの扱い: ${FEATURE_OPTS.motorFix ? 'あり' : 'なし'}`);
 console.error(`完了: ${nRaces} レース, ${nRows} 行 → ${OUT}`);
