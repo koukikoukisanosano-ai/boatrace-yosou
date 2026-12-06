@@ -34,7 +34,13 @@ t0 = time.time()
 QUI = [(a, b) for a in range(6) for b in range(a + 1, 6)]
 QK = [f"{a + 1}={b + 1}" for a, b in QUI]
 EXA = [(a, b) for a in range(6) for b in range(6) if a != b]
-HAS1 = np.array([a == 0 for a, b in QUI], float)
+TRI = list(RS.TRI)
+TK_ = [f"{a + 1}-{b + 1}-{c + 1}" for a, b, c in TRI]
+BET = {"quinella": {"keys": QK, "odds": "q", "pay": "quinella", "has1": np.array([a == 0 for a, b in QUI], float)},
+       "exacta": {"keys": [f"{a + 1}-{b + 1}" for a, b in EXA], "odds": "e", "pay": "exacta", "has1": np.array([a == 0 for a, b in EXA], float)},
+       "trifecta": {"keys": TK_, "odds": "t", "pay": "trifecta", "has1": np.array([a == 0 for a, b, c in TRI], float)}}
+B = BET["quinella"]
+HAS1 = B["has1"]
 POOL, STAKE = 200000, 2500       # 2連複の1レースの売上（仮定）と1点の賭け金
 
 
@@ -51,10 +57,17 @@ def load(pattern):
     ids, pf, races = [], [], {}
     for f in sorted(glob.glob(pattern)):
         d = json.loads(gzip.decompress(Path(f).read_bytes()))
-        ex = np.array(d["ex"])
-        q = np.zeros((len(ex), 15))
-        for k, (a, b) in enumerate(EXA):
-            q[:, QUI.index(tuple(sorted((a, b))))] += ex[:, k]
+        if B is BET["exacta"]:
+            q = np.array(d["ex"])
+        elif B is BET["trifecta"]:
+            if "tri" not in d:
+                log(f, "3連単の予想がありません（作り直しが必要）"); continue
+            q = np.array(d["tri"])
+        else:
+            ex = np.array(d["ex"])
+            q = np.zeros((len(ex), 15))
+            for k, (a, b) in enumerate(EXA):
+                q[:, QUI.index(tuple(sorted((a, b))))] += ex[:, k]
         ids += d["ids"]; pf.append(q); races.update(d["races"])
         log(f, len(d["ids"]), "レース")
     return ids, np.vstack(pf), races
@@ -65,20 +78,22 @@ def build(ids, pf, races):
     odds = RS.load_odds(dates)
     rows = []
     for i, rid in enumerate(ids):
-        o = (odds.get(rid) or {}).get("q")
+        o = (odds.get(rid) or {}).get(B["odds"])
         rc = races.get(rid)
-        if not o or not rc or len(o) != 15 or any(x is None or x <= 0 for x in o) or rc.get("refunds"):
+        nk = len(B["keys"])
+        if not o or not rc or len(o) != nk or rc.get("refunds"):
             continue
-        qp = [p for p in rc["payouts"].get("quinella", []) if p.get("amount")]
-        if len(qp) != 1 or qp[0]["combo"] not in QK:
+        o = [x if (x is not None and x > 0) else 9999.0 for x in o]     # 売れていない組は極端な大穴として扱う
+        qp = [p for p in rc["payouts"].get(B["pay"], []) if p.get("amount")]
+        if len(qp) != 1 or qp[0]["combo"] not in B["keys"]:
             continue
-        rows.append((rid, i, np.array(o, float), QK.index(qp[0]["combo"]), qp[0]["amount"]))
+        rows.append((rid, i, np.array(o, float), B["keys"].index(qp[0]["combo"]), qp[0]["amount"]))
     R = len(rows)
     d = {"ids": [r[0] for r in rows], "date": np.array([f"{r[0][:4]}-{r[0][4:6]}-{r[0][6:8]}" for r in rows]),
-         "pf": np.clip(pf[[r[1] for r in rows]], 1e-6, 1), "odds": np.vstack([r[2] for r in rows]),
+         "pf": np.clip(pf[[r[1] for r in rows]], 1e-7, 1), "odds": np.vstack([r[2] for r in rows]),
          "y": np.array([r[3] for r in rows]), "pay": np.array([r[4] for r in rows], float)}
     inv = 1 / d["odds"]
-    d["pm"] = np.clip(inv / inv.sum(1, keepdims=True), 1e-6, 1)
+    d["pm"] = np.clip(inv / inv.sum(1, keepdims=True), 1e-7, 1)
     d["jcd"] = np.array([int(r[0].split("-")[1]) for r in rows])
     log(f"使えるレース {R}（確定オッズ・払戻がそろっていて、返還・同着なし）")
     return d
@@ -144,7 +159,13 @@ def betting(p, d, m, thr, top1=True, min_odds=1.0):
 
 
 def split_strategy(d, m):
-    """今の割れ狙いを確定オッズで判定した場合（比べる用）"""
+    """今の割れ狙いを確定オッズで判定した場合（比べる用。3連単では「予想1番≠人気1番・オッズ20倍以上」）"""
+    if B is not BET["quinella"]:
+        pf, od, y = d["pf"][m], d["odds"][m], d["y"][m]
+        top = pf.argmax(1); fav = od.argmin(1); r = np.arange(len(y))
+        buy = (top != fav) & (od[r, top] >= (20 if B is BET["trifecta"] else 8))
+        ret = np.where(buy & (top == y), adj_odds(od[r, top]) * 100, 0)
+        return {"点数": int(buy.sum()), "的中": int((buy & (top == y)).sum()), "回収率": round(float(ret.sum() / max(buy.sum(), 1)), 1)}
     pf, od, y = d["pf"][m], d["odds"][m], d["y"][m]
     top = pf.argmax(1); fav = od.argmin(1); r = np.arange(len(y))
     buy = (top != fav) & (od[r, top] >= 5) & (pf[r, top] >= 0.2)
@@ -157,7 +178,12 @@ def main():
     ap.add_argument("--oos", default="work/oos/*.json.gz")
     ap.add_argument("--split", default="2026-01-01")
     ap.add_argument("--out", default="work/market_model.json")
+    ap.add_argument("--bet", default="quinella", choices=list(BET))
+    ap.add_argument("--pool", type=float, default=0, help="1レースの売上（その券種）。0なら 常滑の売上の記録から 2連複8万・3連単1800万")
     a = ap.parse_args()
+    global B, HAS1, POOL
+    B = BET[a.bet]; HAS1 = B["has1"]
+    POOL = a.pool or {"quinella": 80000, "exacta": 400000, "trifecta": 18000000}[a.bet]
     d = build(*load(a.oos))
     tr = d["date"] < a.split; te = ~tr
     log(f"学習 {tr.sum()} レース / 確かめ {te.sum()} レース")
@@ -200,7 +226,7 @@ def main():
     o = adj_odds(d["odds"][te]); ev = P[best][te] * o
     yy = d["y"][te]
     band = {}
-    for lo, hi in ((0, 0.8), (0.8, 0.9), (0.9, 1.0), (1.0, 1.1), (1.1, 1.2), (1.2, 1.4), (1.4, 99)):
+    for lo, hi in ((0, 0.8), (0.8, 0.9), (0.9, 1.0), (1.0, 1.1), (1.1, 1.2), (1.2, 1.4), (1.4, 2.0), (2.0, 999)):
         msk = (ev >= lo) & (ev < hi)
         hit = np.zeros_like(msk); hit[r_, yy] = True
         n = int(msk.sum())
