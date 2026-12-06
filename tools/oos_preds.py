@@ -3,7 +3,7 @@
   python tools/oos_preds.py --work work/full --from 2025-04-01 --to 2025-06-30 --out work/oos_2025Q2.json.gz
 
 - --from より前の日のデータだけで今の作り（展開 v1 ＋ 全体モデル、半々）を学習し、--from〜--to の全レースを予想する
-- 出力（gzip の JSON）: {"from","to","ids":[...], "ex":[[2連単30通り]], "win":[[単勝6艇]], "races":{id: {payouts, refunds, place}}}
+- 出力（gzip の JSON）: {"from","to","ids":[...], "ex":[[2連単30通り]], "tri":[[3連単120通り（research.TRI の順）]], "win":[[単勝6艇]], "races":{id: {payouts, refunds, place}}}
   ids は "YYYYMMDD-場-R"（data/odds のキーと同じ）
 """
 from __future__ import annotations
@@ -53,7 +53,8 @@ def main():
 
     g = gbm_tri(tr, va, base, ids, present); log("全体モデル")
     k = tenkai_tri(tr, va, base, ids, "v1", ra); log("展開 v1")
-    bp = RE.bet_probs(geo(k, g))
+    tri = geo(k, g)
+    bp = RE.bet_probs(tri)
 
     races = {}
     want = set(ids)
@@ -66,7 +67,7 @@ def main():
         if rid in races:
             races[rid]["place"] = [int(x) if x == x else 0 for x in place[i]]
     out = {"from": a.d0, "to": a.d1, "ids": list(map(str, ids)),
-           "ex": np.round(bp["exacta"], 6).tolist(), "win": np.round(bp["win"], 6).tolist(), "races": races}
+           "ex": np.round(bp["exacta"], 6).tolist(), "tri": np.round(tri, 7).tolist(), "win": np.round(bp["win"], 6).tolist(), "races": races}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_bytes(gzip.compress(json.dumps(out, separators=(",", ":")).encode()))
     log("書き出し", a.out, f"{Path(a.out).stat().st_size / 1e6:.1f}MB")
