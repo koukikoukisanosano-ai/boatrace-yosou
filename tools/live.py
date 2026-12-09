@@ -189,7 +189,6 @@ class Live:
         self.store.setdefault("odds", {})
         self.store.setdefault("picks", {})
         self.final_tried = {}
-        self.early_tried = {}
         self.tried = {}
         self.odds_tried = {}
 
@@ -340,31 +339,6 @@ class Live:
             log("2連単オッズの読み取り失敗", e)
             return x, None
 
-    EARLY = (("5", 4.4, 5.6), ("3", 2.6, 3.4))   # 記録のみ: 締切5分前・3分前の2連複・2連単オッズ（何分前に判定するのが一番いいかを比べる用）
-
-    def early_targets(self, now: datetime) -> list[tuple]:
-        out = []
-        early = self.store.setdefault("early", {})
-        for x in self.schedule:
-            key = f"{x['jcd']}-{x['rno']}"
-            mins = (x["deadline"] - now).total_seconds() / 60
-            for tag, lo, hi in self.EARLY:
-                if lo <= mins <= hi and f"q{tag}" not in early.get(key, {}) and time.time() - self.early_tried.get(key + tag, 0) > 20:
-                    out.append((x, tag))
-        return out
-
-    def capture_early(self, xs: list[tuple]):
-        for x, tag in xs:
-            self.early_tried[f"{x['jcd']}-{x['rno']}{tag}"] = time.time()
-        res = list(self.pool.map(lambda a: (a[1],) + self.fetch_exacta(a[0]), xs))
-        for tag, x, od in res:
-            if not od or not od.get("q") or sum(v is not None for v in od["q"]) < 8:
-                continue
-            key = f"{x['jcd']}-{x['rno']}"
-            rec = self.store.setdefault("early", {}).setdefault(key, {})
-            rec[f"q{tag}"], rec[f"e{tag}"], rec[f"at{tag}"] = od["q"], od.get("e"), datetime.now(JST).isoformat(timespec="seconds")
-            self.dirty = True
-
     def capture_final(self, xs: list[dict]):
         for x in xs:
             self.final_tried[f"{x['jcd']}-{x['rno']}"] = time.time()
@@ -418,24 +392,16 @@ class Live:
         """ページと同じ計算（tools/pick.mjs）で買い目を決め、買いなら通知（ntfy）する"""
         if not keys or not DAY_JSON.exists():
             return
-        # 今のオッズ・直前情報（まだファイルに書いていない分も）を一時ファイルに書いて渡す。
-        # （保存前のファイルを渡すと、取ったばかりのオッズが入っておらず「判定できず」になる: 11/26朝の不具合）
-        tmp = Path("/tmp") / f"live-pick-{self.day}.json"
-        tmp.write_text(json.dumps(self.store, ensure_ascii=False, separators=(",", ":")))
         try:
-            r = subprocess.run(["node", str(ROOT / "tools" / "pick.mjs"), str(DAY_JSON), str(tmp), ",".join(keys)],
+            r = subprocess.run(["node", str(ROOT / "tools" / "pick.mjs"), str(DAY_JSON), str(self.path()), ",".join(keys)],
                                capture_output=True, text=True, timeout=60)
             outs = [json.loads(ln) for ln in r.stdout.splitlines() if ln.strip()]
         except Exception as e:  # noqa: BLE001
             log("買い目の計算に失敗:", e)
             return
         now = datetime.now(JST)
-        batch = {}
         for o in outs:
             key = o["key"]
-            if o.get("d"):
-                dd = o["d"]
-                batch[key] = {k: dd.get(k) for k in ("state", "why", "picks", "top", "fav")}
             final = bool((self.store["odds"].get(key) or {}).get("final"))
             self.store["picks"][key] = {"state": o["state"], "picks": o["picks"], "at": now.isoformat(timespec="seconds"), "final": final}
             if o.get("probs"):
@@ -511,26 +477,6 @@ class Live:
                 self.stats["notify"] = self.stats.get("notify", 0) + 1
             except Exception as e:  # noqa: BLE001
                 log("通知に失敗:", e)
-        self.send_data(batch)
-
-    def send_data(self, batch: dict):
-        """判定（買い・見送り）をサイトにすぐ届ける: 通知とは別の ntfy トピック（誰も購読しない・データ用）に1回の判定分をまとめて1通。
-        GitHub Pages の反映（1〜3分）を待たずに、サイトが締切前に判定を出せる。買い目の通知を優先し、回数の上限に当たったら今日は送らない"""
-        topic = NOTIFY.get("topic_data")
-        if not batch or not topic or self.stats.get("data_off"):
-            return
-        body = json.dumps({"day": self.day, "d": batch}, ensure_ascii=False, separators=(",", ":"))
-        if len(body.encode("utf-8")) > 3900:   # 1通の上限（4KB）に収める
-            items = list(batch.items()); half = len(items) // 2
-            self.send_data(dict(items[:half])); self.send_data(dict(items[half:]))
-            return
-        try:
-            r = self.s.post(f"https://ntfy.sh/{topic}", data=body.encode("utf-8"), headers={"Priority": "1", "Title": "data"}, timeout=10)
-            if r.status_code == 429:
-                self.stats["data_off"] = 1
-                log("判定データの送信: 回数の上限に当たったので今日は止めます")
-        except Exception as e:  # noqa: BLE001
-            log("判定データの送信に失敗:", e)
 
     def fetch_odds(self, x: dict):
         html = self.official("odds3t", x["jcd"], x["rno"])
@@ -627,7 +573,7 @@ class Live:
             saved = json.loads(p.read_text())
         except Exception:  # noqa: BLE001
             return
-        for sec in ("races", "odds", "picks", "deadlines", "early"):
+        for sec in ("races", "odds", "picks", "deadlines"):
             mine = self.store.setdefault(sec, {})
             for k, v in (saved.get(sec) or {}).items():
                 if k not in mine:
@@ -805,33 +751,6 @@ class Live:
         except Exception as e:  # noqa: BLE001
             log("まとめの通知に失敗:", e)
 
-    def day_report(self):
-        """その日のうちにグラフも更新: まとめの通知の後（結果はそろっている）、今日の公開データを data/openapi に保存して
-        答え合わせ（tools/report.mjs）を走らせ、docs/data/report.json を保存する。翌朝の処理でも同じ日をもう一度作り直す"""
-        if self.store.get("report_done") or not self.push:
-            return
-        try:
-            import fetch_openapi as fo   # tools/ は import のパスに入っている
-            from datetime import date as _date
-            d = _date.fromisoformat(self.day)
-            j = fo.fetch_day(self.s, d)
-            if not j:
-                return
-            fo.save(d, j)
-            r = subprocess.run(["node", str(ROOT / "tools" / "report.mjs"), self.day], cwd=ROOT, capture_output=True, text=True, timeout=1200)
-            log("今日の答え合わせ:", (r.stdout or r.stderr).strip().splitlines()[-1:] )
-            if r.returncode != 0:
-                return
-            self.git("add", str(fo.path_for(d).relative_to(ROOT)), "docs/data/report.json", "data/preds")
-            if self.git("diff", "--cached", "--quiet").returncode != 0:
-                self.git("commit", "-q", "-m", f"答え合わせ {self.day}（当日）")
-                self.unpushed = True
-            self.store["report_done"] = datetime.now(JST).isoformat(timespec="seconds")
-            self.dirty = True
-            self.publish()
-        except Exception as e:  # noqa: BLE001
-            log("今日の答え合わせに失敗:", e)
-
     def run(self, max_minutes: float, once: bool):
         started = time.time()
         while True:
@@ -850,7 +769,6 @@ class Live:
                 log("今日のレースは終わりました")
                 if not once:
                     self.day_summary()
-                    self.day_report()
                 break
             self.capture_final(self.final_targets(now)[:3])  # 締切1分前の2連単オッズを最優先
             if self.dirty:
@@ -861,13 +779,6 @@ class Live:
                 self.publish()
             busy = self.soon(datetime.now(JST))               # もうすぐ再取得するレースがあるなら、ほかは少しずつ
             self.capture_odds(self.odds_targets(now)[:3 if busy else 6])
-            nk = self.notify_targets(datetime.now(JST))      # オッズが取れたら次の周を待たずにすぐ判定・通知（締切まで時間を残す）
-            if nk:
-                self.notify(nk)
-                self.publish()
-            et = self.early_targets(datetime.now(JST))       # 記録のみ（判定の後に回す）
-            if et:
-                self.capture_early(et[:4])
             self.capture_many(self.targets(now)[:3 if busy else 12])
             if not busy:
                 self.capture_laps(datetime.now(JST))
