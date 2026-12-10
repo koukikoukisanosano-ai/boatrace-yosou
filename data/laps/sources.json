@@ -27,6 +27,16 @@
   "path": "/asp/kyogi/{JJ}/pc/st02{RR}.htm",
   "since": "2026-11-18"
  },
+ "16": {
+  "cols": [
+   "まわり足",
+   "一周",
+   "展示",
+   "直線"
+  ],
+  "path": "/asp/kyogi/16/sp/yoso05{RR}.htm",
+  "since": "2026-12-10"
+ },
  "23": {
   "cols": [
    "まわり足",
