@@ -7,6 +7,10 @@ on:
     - cron: '*/30 22,23 * * *'   # 7:00〜8:30（日本時間）
     - cron: '*/30 0-11 * * *'    # 9:00〜20:30
   workflow_dispatch:
+    inputs:
+      wake:
+        description: 'この時刻（日本時間 YYYY-MM-DDTHH:MM）まで待ってから、ふつうの実行を始める（朝の開始を GitHub の予定に頼らないため）'
+        default: ''
 
 permissions:
   contents: write
@@ -17,7 +21,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 夜のうちに予約しておき、朝 6:50 にふつうの実行を始める（12/12〜15 は GitHub の予定実行が夜まで動かず、ほぼ1日取りこぼした）
+  wake:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.wake != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      TZ: Asia/Tokyo
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: 朝まで待つ
+        run: |
+          T=$(date -d "${{ inputs.wake }}" +%s); now=$(date +%s); left=$((T - now))
+          echo "目標 ${{ inputs.wake }} まで $((left / 60)) 分"
+          if [ $left -gt 19800 ]; then
+            sleep 19800
+            gh workflow run live.yml -R ${{ github.repository }} --ref main -f wake="${{ inputs.wake }}" && echo "もう一度待ちます"
+            exit 0
+          fi
+          [ $left -gt 0 ] && sleep $left
+          for i in 1 2 3; do gh workflow run live.yml -R ${{ github.repository }} --ref main && echo "朝の実行を始めました" && break; sleep 10; done
+
   live:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.wake == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 345
     env:
@@ -52,4 +78,9 @@ jobs:
         run: |
           if [ -f "$RUNNER_TEMP/live_continue" ]; then
             for i in 1 2 3; do gh workflow run live.yml --ref main && echo "次の実行を予約しました" && break; sleep 10; done
+          fi
+          # その日のレースが終わったら、明日の朝 6:50 に始める予約を入れる
+          if [ ! -f "$RUNNER_TEMP/live_continue" ] && [ "$(date +%H)" -ge 17 ]; then
+            W=$(date -d "tomorrow 06:50" +%Y-%m-%dT%H:%M)
+            for i in 1 2 3; do gh workflow run live.yml --ref main -f wake="$W" && echo "明日の朝（$W）の開始を予約しました" && break; sleep 10; done
           fi
